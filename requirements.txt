@@ -1,0 +1,9 @@
+flask
+torch==2.2.0+cpu
+torchvision==0.17.0+cpu
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy<2.0.0  # ← ESTA ES LA SOLUCIÓN
+Pillow
+scikit-learn
+matplotlib
+opencv-python

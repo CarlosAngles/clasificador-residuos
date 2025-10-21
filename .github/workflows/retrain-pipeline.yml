@@ -1,0 +1,67 @@
+name: 🔄 ML Re-training Pipeline
+
+on:
+  push:
+    branches: [main]
+    paths: ['data/new_data/**']  # Se activa con datos nuevos
+  schedule:
+    # EJECUCIÓN SEMANAL - Todos los lunes a las 2 AM
+    - cron: '0 2 * * 1'  # Minuto 0, Hora 2, Cualquier día del mes, Cualquier mes, Lunes (1)
+  workflow_dispatch:  # Permite ejecución manual desde GitHub
+
+jobs:
+  weekly-retrain:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule'  # Solo para ejecuciones programadas
+    
+    steps:
+    - name: 📥 Descargar código
+      uses: actions/checkout@v3
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+        fetch-depth: 0
+
+    - name: 🐳 Configurar entorno
+      run: |
+        pip install -r requirements.txt
+        mkdir -p data/current data/new_data scripts
+
+    - name: 🔄 Re-entrenamiento semanal
+      id: retrain
+      run: |
+        echo "🕒 INICIANDO RE-ENTRENAMIENTO SEMANAL PROGRAMADO..."
+        python scripts/retrain.py
+        echo "retrain_success=$?" >> $GITHUB_OUTPUT
+
+    - name: 🧪 Evaluar modelo después del re-entrenamiento
+      if: steps.retrain.outputs.retrain_success == '0'
+      run: |
+        python scripts/evaluate.py
+
+    - name: 🚀 Desplegar modelo actualizado
+      if: steps.retrain.outputs.retrain_success == '0'
+      uses: appleboy/ssh-action@v0.1.7
+      with:
+        host: ${{ secrets.EC2_HOST }}
+        username: ubuntu
+        key: ${{ secrets.EC2_SSH_KEY }}
+        script: |
+          echo "🚀 DESPLIEGUE AUTOMÁTICO SEMANAL..."
+          cd clasificador-residuos
+          git pull origin main
+          docker build -t clasificador_residuos .
+          docker stop clasificador-app || true
+          docker rm clasificador-app || true
+          docker run -d -p 80:5000 --name clasificador-app clasificador_residuos
+          echo "✅ MODELO SEMANAL ACTUALIZADO: http://3.141.36.60"
+
+    - name: 📊 Reporte semanal
+      if: always()
+      run: |
+        echo "📈 REPORTE SEMANAL DE RE-ENTRENAMIENTO"
+        echo "Fecha: $(date)"
+        echo "Resultado: ${{ steps.retrain.result }}"
+        if [ -f "retrain_metrics.json" ]; then
+          echo "Métricas:"
+          cat retrain_metrics.json
+        fi
