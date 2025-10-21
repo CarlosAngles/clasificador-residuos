@@ -3,65 +3,69 @@ name: 🔄 ML Re-training Pipeline
 on:
   push:
     branches: [main]
-    paths: ['data/new_data/**']  # Se activa con datos nuevos
+    # paths: ['data/new_data/**']  # ← QUITA esta línea para probar
   schedule:
-    # EJECUCIÓN SEMANAL - Todos los lunes a las 2 AM
-    - cron: '0 2 * * 1'  # Minuto 0, Hora 2, Cualquier día del mes, Cualquier mes, Lunes (1)
-  workflow_dispatch:  # Permite ejecución manual desde GitHub
+    - cron: '0 2 * * 1'  # Lunes 2 AM
+  workflow_dispatch:
 
 jobs:
   weekly-retrain:
     runs-on: ubuntu-latest
-    if: github.event_name == 'schedule'  # Solo para ejecuciones programadas
+    # if: github.event_name == 'schedule'  # ← QUITA esta condición
     
     steps:
     - name: 📥 Descargar código
       uses: actions/checkout@v3
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}
-        fetch-depth: 0
 
     - name: 🐳 Configurar entorno
       run: |
         pip install -r requirements.txt
         mkdir -p data/current data/new_data scripts
 
-    - name: 🔄 Re-entrenamiento semanal
+    - name: 🔍 Verificar datos nuevos
+      id: check_data
+      run: |
+        if [ -d "./data/new_data" ] && [ "$(ls -A ./data/new_data)" ]; then
+          echo "📈 Datos nuevos detectados"
+          echo "has_new_data=true" >> $GITHUB_OUTPUT
+        else
+          echo "ℹ️ No hay datos nuevos, solo deploy"
+          echo "has_new_data=false" >> $GITHUB_OUTPUT
+        fi
+
+    - name: 🔄 Re-entrenamiento (solo si hay datos nuevos)
+      if: steps.check_data.outputs.has_new_data == 'true'
       id: retrain
       run: |
-        echo "🕒 INICIANDO RE-ENTRENAMIENTO SEMANAL PROGRAMADO..."
+        echo "🔄 INICIANDO RE-ENTRENAMIENTO CON DATOS NUEVOS..."
         python scripts/retrain.py
         echo "retrain_success=$?" >> $GITHUB_OUTPUT
 
-    - name: 🧪 Evaluar modelo después del re-entrenamiento
+    - name: 🧪 Evaluar modelo
       if: steps.retrain.outputs.retrain_success == '0'
       run: |
         python scripts/evaluate.py
 
-    - name: 🚀 Desplegar modelo actualizado
-      if: steps.retrain.outputs.retrain_success == '0'
+    - name: 🚀 Desplegar a AWS
       uses: appleboy/ssh-action@v0.1.7
       with:
         host: ${{ secrets.EC2_HOST }}
         username: ubuntu
         key: ${{ secrets.EC2_SSH_KEY }}
         script: |
-          echo "🚀 DESPLIEGUE AUTOMÁTICO SEMANAL..."
+          echo "🚀 INICIANDO DESPLIEGUE..."
           cd clasificador-residuos
           git pull origin main
           docker build -t clasificador_residuos .
           docker stop clasificador-app || true
           docker rm clasificador-app || true
           docker run -d -p 80:5000 --name clasificador-app clasificador_residuos
-          echo "✅ MODELO SEMANAL ACTUALIZADO: http://3.141.36.60"
+          echo "✅ APLICACIÓN ACTUALIZADA: http://3.141.36.60"
 
-    - name: 📊 Reporte semanal
+    - name: 📊 Reporte final
       if: always()
       run: |
-        echo "📈 REPORTE SEMANAL DE RE-ENTRENAMIENTO"
+        echo "📈 REPORTE DE EJECUCIÓN"
         echo "Fecha: $(date)"
-        echo "Resultado: ${{ steps.retrain.result }}"
-        if [ -f "retrain_metrics.json" ]; then
-          echo "Métricas:"
-          cat retrain_metrics.json
-        fi
+        echo "Tipo: ${{ github.event_name }}"
+        echo "Re-entrenamiento: ${{ steps.retrain.outputs.retrain_success || 'NO_REQUERIDO' }}"
